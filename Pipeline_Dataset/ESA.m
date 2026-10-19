@@ -1,15 +1,36 @@
-%% ========================================================================
-% ESA-ADB MASTER PIPELINE
-% ========================================================================
+% ESA.m
+%
+% Dataset-building pipeline of the ESA-ADB benchmark for Mission 1.
+%
+% The script reads the annotations of the mission (labels.csv joined with
+% anomaly_types.csv), plots the event statistics, cuts every telemetry channel
+% into sliding windows, assigns each window a label from its temporal overlap
+% with the annotations, and saves each window both as a normalised signal
+% (.npy, the input of the generative-model pipeline) and as an Adaptive
+% Recurrence Plot image (.png). A balance report and a routing spot-check
+% close the run. Missions 2 and 3 are handled by ESA_Mission.m, which uses the
+% same window and A-RP parameters.
+%
+% Usage: run from the Datasets folder.
+% Inputs:  ESA-Mission1\labels.csv, anomaly_types.csv and channels\*.csv; each
+%          channel CSV has the timestamps in its first column and the
+%          telemetry values in its last column
+% Outputs: Dataset_AI\ with one folder per label (Nominal, Anomalies,
+%          Rare_Events, Comm_Gaps) holding the .png and .npy windows,
+%          metadata.csv and the exploratory figures in Exploratory_Plots.
 clear; clc; close all;
 addpath("ESA-Mission1");
 addpath("npy-matlab\");
+% Figures are docked while the script runs; the default is restored after
+% section 6.
 set(0, 'DefaultFigureWindowStyle', 'docked');
 set(0, 'DefaultAxesFontSize', 18);
 set(0, 'DefaultAxesLineWidth', 2);
 set(0, 'DefaultLineLineWidth', 2);
 % Reproducibility seed for downstream ML shuffling
 rng(42);
+% Every run starts from an empty output folder: the previous Dataset_AI folder
+% is deleted.
 if exist('Dataset_AI', 'dir')
     rmdir('Dataset_AI', 's');
 end
@@ -17,17 +38,17 @@ end
 [~,~,~] = mkdir('Dataset_AI/Anomalies');
 [~,~,~] = mkdir('Dataset_AI/Rare_Events');
 [~,~,~] = mkdir('Dataset_AI/Comm_Gaps');   % Dedicated folder for Communication Gaps
-% Global clock reference for onboard time reconstruction
+% Global clock reference for onboard time reconstruction (not referenced again
+% in this script)
 TELEMETRY_START_DATE = datetime(2000, 1, 1, 0, 0, 0);
 
-% === USER CONFIGURATION ===================================================
+% Configuration: folder and file pattern of the channel files.
 CHANNEL_FOLDER = 'ESA-Mission1/channels/';
 CHANNEL_FILE   = '*.csv';
-% ==========================================================================
 
-%% ========================================================================
-% SECTION 1: DATA INGESTION
-% ========================================================================
+%% Section 1: data ingestion
+% Each label row is joined by ID with its anomaly-type record (Class and
+% Category fields) and the timestamps are converted to datetime.
 fprintf('>>> PHASE 1: Data Ingestion...\n');
 opts = {'Delimiter', ',', 'PreserveVariableNames', true, 'TextType', 'string'};
 labels_raw = readtable('ESA-Mission1/labels.csv', opts{:});
@@ -46,18 +67,18 @@ catch
     df.EndTime   = datetime(et_str, 'InputFormat', 'yyyy-MM-dd''T''HH:mm:ss');
     warning('ESA:timestamp', 'Timestamps parsed without fractional seconds.');
 end
-% -------------------------------------------------------------------------
-% Timestamps are now read directly from each CSV file.
-% The Python conversion script preserves the original DatetimeIndex
-% as the first column ('datetime').
-% -------------------------------------------------------------------------
+% The timestamps of the telemetry are read directly from the first column of
+% each channel CSV file (section 4).
 % Create directory for Exploratory Plots
 [~,~,~] = mkdir('Dataset_AI/Exploratory_Plots');
 fprintf('Labels: %d rows | Anomaly types: %d rows\n', ...
     height(labels_raw), height(types));
-%% ========================================================================
-% SECTION 2: EVENT PREPROCESSING 
-% ========================================================================
+
+%% Section 2: event preprocessing
+% Label rows sharing an ID are one event: its interval runs from the earliest
+% start to the latest end, and Class and Category are taken from the first
+% row. The summary table is used by the plots of section 3 only; the routing
+% of section 4 works on the label rows in df.
 fprintf('>>> PHASE 2: Preprocessing and Grouping Events...\n');
 [G, id_groups] = findgroups(df.ID);
 StartTime  = splitapply(@min, df.StartTime, G);
@@ -77,11 +98,13 @@ df_summary = table(id_groups, StartTime, Duration, Class, Category, ...
     'VariableNames', {'ID', 'StartTime', 'Duration', 'Class', 'Category'});
 fprintf('\n--- Grouped Events Summary (first 5 rows) ---\n');
 disp(head(df_summary, 5));
-%% ========================================================================
-% SECTION 3: EXPLORATORY DATA ANALYSIS (EDA)
-% ========================================================================
+
+%% Section 3: exploratory data analysis
+% Two global figures, created without being shown: number of events per
+% category, and a mission timeline with one row per event class and one
+% coloured bar per event.
 fprintf('>>> PHASE 3: Generating Exploratory Plots...\n');
-% --- PLOT 1: Event Category Distribution ---
+% Plot 1: event category distribution
 fig_cat = figure('Name', 'Event Category Distribution', 'Position', [100 100 800 400], 'Visible', 'off');
 cat_counts = groupcounts(df_summary, 'Category');
 bar(cat_counts.GroupCount, 'FaceColor', [0.2 0.6 0.8], ...
@@ -90,13 +113,16 @@ set(gca, 'XTick', 1:height(cat_counts), 'XTickLabel', cat_counts.Category);
 title('Event Category Distribution — ESA Mission 1', 'FontSize', 20);
 ylabel('Number of Events', 'FontSize', 20);
 grid on;
-% --- PLOT 2: Mission Timeline (Gantt Chart) ---
+% Plot 2: mission timeline (Gantt chart)
 fig_tl = figure('Name', 'Mission Timeline', 'Position', [150 150 1200 600], 'Visible', 'off');
 hold on;
+% Event classes are named class_<number> and sorted by number.
 classes_str = unique(df_summary.Class);
 class_nums  = cellfun(@(x) str2double(strrep(x, 'class_', '')), classes_str);
 [~, sort_idx] = sort(class_nums);
 classes = classes_str(sort_idx);
+% Bar colour by category (RGBA): anomaly, rare event and communication gap;
+% any other category is drawn in black.
 color_anomaly = [1,    0,    0,    0.66];
 color_rare    = [0,    0,    1,    0.66];
 color_gap     = [0.17, 0.63, 0.17, 0.66];
@@ -118,6 +144,7 @@ xlim([datetime(1999, 12, 1), datetime(2014, 2, 1)]);
 grid on; ax = gca; ax.GridAlpha = 0.4;
 xlabel('Time', 'FontSize', 20); ylabel('Event Class', 'FontSize', 20);
 title('ESA Mission 1: Anomalies, Communication Gaps and Rare Events', 'FontSize', 16);
+% Empty lines used only to build the legend entries.
 h1 = plot(NaT, NaN, 'Color', 'r',       'LineWidth', 8);
 h2 = plot(NaT, NaN, 'Color', '#2ca02c', 'LineWidth', 8);
 h3 = plot(NaT, NaN, 'Color', 'b',       'LineWidth', 8);
@@ -128,9 +155,10 @@ hold off;
 exportgraphics(fig_cat, 'Dataset_AI/Exploratory_Plots/Global_Category_Distribution.png', 'Resolution', 150);
 exportgraphics(fig_tl, 'Dataset_AI/Exploratory_Plots/Global_Mission_Timeline.png', 'Resolution', 150);
 close(fig_cat); close(fig_tl);
-%% ========================================================================
-% SECTION 4: IMAGE EXTRACTION
-% ========================================================================
+
+%% Section 4: image extraction
+% For every channel: reading of the CSV file, exploratory figures, and
+% sliding-window extraction with label routing and A-RP generation.
 file_list = dir(fullfile(CHANNEL_FOLDER, CHANNEL_FILE));
 fprintf('>>> PHASE 4: Found %d telemetry channels. Starting image extraction...\n', ...
     length(file_list));
@@ -138,7 +166,8 @@ fprintf('>>> PHASE 4: Found %d telemetry channels. Starting image extraction...\
 window_size = 10000;   % Window length (samples)
 stride      = 8000;    % Step between consecutive windows (samples)
 image_size  = 64;      % A-RP output resolution (pixels x pixels)
-% Counters for the dataset balance report (Section 5)
+% Counters for the dataset balance report (Section 5). count_skipped is not
+% incremented in this version of the script and is always reported as 0.
 count_nominal  = 0;
 count_anomaly  = 0;
 count_rare     = 0;
@@ -157,6 +186,8 @@ for f = 1:length(file_list)
     current_file = file_list(f).name;
     [~, channel_name, ~] = fileparts(current_file);
     fprintf('\nProcessing channel [%s] (%d/%d)...\n', channel_name, f, length(file_list));
+    % The last column of the CSV is the telemetry signal and the first one the
+    % timestamps; the sampling step is estimated on the first 1000 samples.
     df_channel = readtable(fullfile(CHANNEL_FOLDER, current_file), ...
         'PreserveVariableNames', true);
     col_names        = df_channel.Properties.VariableNames;
@@ -171,10 +202,11 @@ for f = 1:length(file_list)
     df_ch = df(strcmp(df.Channel, string(channel_name)), :);
     fprintf('  Labels for this channel: %d rows\n', height(df_ch));
 
-    % --- GENERATE AND SAVE EXPLORATORY PLOTS FOR THIS CHANNEL ---
+    % Exploratory plots of this channel: full signal with the annotated
+    % anomaly intervals shaded in red, then statistics.
     ch_label_title = strrep(channel_name, '_', ' ');
     ch_label_title(1) = upper(ch_label_title(1));
-    
+
     fig_sig = figure('Name', sprintf('%s - Full Signal with Labels', ch_label_title), ...
         'Position', [200 200 1400 400], 'Visible', 'off');
     hold on;
@@ -184,7 +216,9 @@ for f = 1:length(file_list)
     plot(time_array(plot_idx), telemetry_signal(plot_idx), 'Color', [0.2 0.4 0.8], 'LineWidth', 0.8, ...
         'DisplayName', 'Telemetry');
     anomaly_rows = df_ch(strcmp(df_ch.Category, 'Anomaly'), :);
+    % Vertical extent of the shaded patches: the range of the signal.
     y_lims = [min(telemetry_signal), max(telemetry_signal)];
+    % Only the intervals that intersect the channel's time span are drawn.
     for k = 1:height(anomaly_rows)
         t_s = anomaly_rows.StartTime(k);
         t_e = anomaly_rows.EndTime(k);
@@ -195,6 +229,8 @@ for f = 1:length(file_list)
                   'HandleVisibility', 'off');
         end
     end
+    % The patches above are hidden from the legend; this one, placed before
+    % the first sample, provides the single legend entry for the shaded regions.
     dummy_t = time_array(1) + days([-2 -1 -1 -2]);
     patch(dummy_t, [0 0 1 1], 'r', 'FaceAlpha', 0.25, 'EdgeColor', 'none', ...
         'DisplayName', 'Labeled Anomaly');
@@ -205,6 +241,9 @@ for f = 1:length(file_list)
     exportgraphics(fig_sig, fullfile('Dataset_AI/Exploratory_Plots', sprintf('%s_Signal.png', channel_name)), 'Resolution', 150);
     close(fig_sig);
 
+    % Statistics figure: value histogram and autocorrelation up to lag 100. When
+    % autocorr cannot be used, the autocorrelation is computed directly and
+    % the +/-1.96/sqrt(N) confidence bounds are drawn.
     fig_stat = figure('Name', sprintf('%s - Statistics', ch_label_title), ...
         'Position', [250 250 1000 400], 'Visible', 'off');
     subplot(1, 2, 1);
@@ -228,21 +267,18 @@ for f = 1:length(file_list)
     exportgraphics(fig_stat, fullfile('Dataset_AI/Exploratory_Plots', sprintf('%s_Statistics.png', channel_name)), 'Resolution', 150);
     close(fig_stat);
 
-    % % DIAGNOSTIC
-    % if f == 1
-    %     fprintf('  === DIAGNOSTIC: unique Channel values in labels.csv ===\n');
-    %     disp(unique(df.Channel));
-    %     fprintf('  Channel name from filename: "%s"\n', channel_name);
-    % end
+    % Sliding windows of window_size samples every stride samples; the last
+    % incomplete window of the channel is not used (a channel shorter than one
+    % window yields no windows).
     total_steps = floor((n_sig - window_size) / stride) + 1;
     for i = 1:total_steps
         start_idx   = (i - 1) * stride + 1;
         end_idx     = start_idx + window_size - 1;
         window_data = telemetry_signal(start_idx:end_idx);
-        % Note: We no longer skip flat windows. The safe_range clamp (0.02) 
-        % mathematically handles zero-variance windows (like Comm Gaps).
+        % Flat windows are not skipped: the safe_range clamp (0.02) handles
+        % zero-variance windows (such as Comm Gaps).
 
-        % --- ROUTING: Temporal Intersection with Event Labels ---
+        % Routing: temporal intersection with the event labels.
         %
         % Labeling priority strategy:
         %
@@ -277,12 +313,14 @@ for f = 1:length(file_list)
             label_str     = "Nominal";
             count_nominal = count_nominal + 1;
         end
-        % --- FEATURE EXTRACTION: Adaptive Recurrence Plot (A-RP) ---
+        % Feature extraction: Adaptive Recurrence Plot (A-RP)
         % Step 1: Safe min-max normalization
         c_min      = min(window_data);
         safe_range = max(max(window_data) - c_min, 0.02);
         ch_norm    = (window_data - c_min) / safe_range;
         % Step 2: Piecewise Aggregate Approximation (PAA) to image_size bins
+        % (mean over consecutive bins of floor(window length / image_size)
+        % samples; the few samples left over at the end are not used)
         bin_size = floor(length(ch_norm) / image_size);
         paa = arrayfun(@(b) mean(ch_norm((b-1)*bin_size+1 : b*bin_size)), ...
             1:image_size);
@@ -300,13 +338,14 @@ for f = 1:length(file_list)
         output_filename = fullfile(target_folder, ...
             sprintf('%s_win_%06d.png', channel_name, i));
         imwrite(rp_visual, output_filename);
-        
-        % Save 1D tensor
+
+        % Save 1D tensor: the normalised window, named like the image
         npy_filename = fullfile(target_folder, ...
             sprintf('%s_win_%06d.npy', channel_name, i));
         writeNPY(ch_norm, npy_filename);
 
-        % Append metadata row (cell array, converted to table later)
+        % Append metadata row (cell array, converted to table later): image
+        % file, channel, first and last sample, label
         meta_row = meta_row + 1;
         meta_cells(meta_row, :) = {string(output_filename), string(channel_name), ...
             start_idx, end_idx, label_str}; %#ok<SAGROW>
@@ -322,7 +361,8 @@ for f = 1:length(file_list)
         end
     end
 end
-% Convert metadata cell array to table and save
+% Convert metadata cell array to table and save (an empty table with the same
+% columns if no window was saved)
 if meta_row > 0
     metadata = cell2table(meta_cells(1:meta_row, :), ...
         'VariableNames', {'Filename', 'Channel', 'StartSample', 'EndSample', 'Label'});
@@ -333,9 +373,9 @@ else
 end
 writetable(metadata, 'Dataset_AI/metadata.csv');
 fprintf('\nMetadata saved: Dataset_AI/metadata.csv (%d rows)\n', height(metadata));
-%% ========================================================================
-% SECTION 5: DATASET BALANCE REPORT
-% ========================================================================
+
+%% Section 5: dataset balance report
+% Window counts per label and densities, printed and shown as a bar chart.
 fprintf('\n>>> PHASE 5: Dataset Balance Report\n');
 total_saved    = count_nominal + count_anomaly + count_rare + count_commgap;
 anomaly_density = 100 * count_anomaly / max(total_saved, 1);
@@ -351,7 +391,7 @@ fprintf('  Anomaly density    : %.2f%%\n', anomaly_density);
 fprintf('  Rare Event density : %.2f%%\n', 100 * count_rare / max(total_saved, 1));
 fprintf('  Comm Gap density   : %.2f%%\n', 100 * count_commgap / max(total_saved, 1));
 fprintf('==============================================\n');
-% --- PLOT 5: Dataset Balance ---
+% Plot 5: dataset balance
 figure('Name', 'Dataset Balance Report', 'Position', [100 100 700 450]);
 b = bar([count_nominal, count_anomaly, count_rare, count_commgap], ...
     'FaceColor', 'flat', 'EdgeColor', 'k', 'LineWidth', 1.2);
@@ -365,9 +405,9 @@ title({'Generated Dataset — Window Distribution', ...
 ylabel('Number of Windows', 'FontSize', 18);
 grid on;
 exportgraphics(gcf, 'Dataset_AI/Exploratory_Plots/Dataset_Balance.png', 'Resolution', 150);
-%% ========================================================================
-% SECTION 6: A-RP VISUAL QUALITY CHECK (one example per class)
-% ========================================================================
+
+%% Section 6: A-RP visual quality check (one example per class)
+% First A-RP image saved for each label; labels without any window are omitted.
 fprintf('>>> PHASE 6: A-RP Visual Quality Check...\n');
 examples     = {example_nominal, example_anomaly, example_rare, example_commgap};
 class_labels = {'Nominal', 'Anomaly', 'Rare Event', 'Comm Gap'};
@@ -394,11 +434,12 @@ end
 fprintf('\n>>> ALL PHASES COMPLETE. Dataset saved to Dataset_AI/\n');
 set(0, 'DefaultFigureWindowStyle', 'normal');
 
-%% ========================================================================
-% SECTION 7: ROUTING VERIFICATION (RAW SIGNAL SPOT-CHECK)
-% ========================================================================
+%% Section 7: routing verification (raw signal spot-check)
 % Independently verifies the categorization by plotting the RAW telemetry
-% segment (not the A-RP transform) alongside its assigned label. 
+% segment (not the A-RP transform) alongside its assigned label. Up to
+% n_examples_per_class windows are drawn at random for each label from the
+% metadata table, and the annotations overlapping each window in time are
+% counted and listed in the command window.
 fprintf('\n>>> PHASE 7: Routing Verification (raw signal spot-check)\n');
 
 metadata = readtable('Dataset_AI/metadata.csv', 'TextType', 'string');
@@ -432,6 +473,8 @@ for lbl = verify_labels
         % Use real timestamps from CSV
         time_ch = datetime(ch_table.(ch_cols{1}), 'InputFormat', 'yyyy-MM-dd HH:mm:ss');
 
+        % The window is cut at the sample indices stored in the metadata (the
+        % end index is clipped to the signal length).
         s_idx = r.StartSample;
         e_idx = min(r.EndSample, length(raw_signal));
         window_raw = raw_signal(s_idx:e_idx);
@@ -444,6 +487,8 @@ for lbl = verify_labels
         overlapping = df_ch_check(df_ch_check.StartTime <= t_end & ...
                                    df_ch_check.EndTime   >= t_start, :);
 
+        % One panel per window; the title reports the label, the channel and
+        % the number of overlapping annotations.
         subplot(4, n_examples_per_class, plot_row);
         plot(window_raw, 'LineWidth', 1);
         title(sprintf('%s | %s | n=%d', lbl, ch_name, height(overlapping)), ...

@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+slprj/
+*.slxc
+*.asv
+*.pth
+*.npz
+*.npy
+!Pipeline_Dataset/npy-matlab/**
+Datasets/
+Composition/cache/
+Composition/results/
+Composition/figs/
+Composition/arch_figs/
+MatchedBackgroundEvaluation/pools/

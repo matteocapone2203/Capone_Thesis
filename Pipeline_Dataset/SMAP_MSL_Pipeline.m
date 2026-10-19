@@ -1,13 +1,23 @@
-%% ========================================================================
-% SMAP/MSL MASTER PIPELINE: DATASET GENERATION
-% ========================================================================
-% This script implements a complete data preparation pipeline for the SMAP 
-% and MSL telemetry dataset. It reads the raw .npy files, applies a sliding 
-% window, generates Adaptive Recurrence Plots (A-RP) via PAA, and routes the 
-% resulting images into 'Nominal' and 'Anomalies' directories based on the 
-% ground truth provided in labeled_anomalies.csv.
-% ========================================================================
+% SMAP_MSL_Pipeline.m
+%
+% Dataset-building pipeline of the SMAP and MSL telemetry benchmark.
+%
+% The script reads the raw telemetry channels (.npy), cuts each channel into
+% sliding windows, generates an Adaptive Recurrence Plot (A-RP) image of every
+% window via Piecewise Aggregate Approximation (PAA), and routes the windows
+% into 'Nominal' and 'Anomalies' folders according to the ground truth of
+% labeled_anomalies.csv. Each anomaly is also assigned a fault type
+% (Data_Loss, Stuck, Spikes, Bias, Erratic_Behavior, Drifting) by a heuristic
+% on its statistics, and anomalous windows are stored in one subfolder per
+% type. The normalised window is saved next to each image as .npy.
+%
+% Usage: run from the folder that contains data\ (the test split in
+% data\test\*.npy and labeled_anomalies.csv).
+% Outputs (Dataset_SMAP_MSL\): Nominal\, Anomalies\<type>\ with the .png and
+%          .npy windows, metadata.csv and the exploratory figures in
+%          Exploratory_Plots.
 clear; clc; close all;
+% Figures are docked while the script runs; the default is restored at the end.
 set(0, 'DefaultFigureWindowStyle', 'docked');
 set(0, 'DefaultAxesFontSize', 18);
 set(0, 'DefaultAxesLineWidth', 2);
@@ -16,7 +26,8 @@ addpath("data");
 addpath("npy-matlab\");
 rng(42); % For reproducibility
 
-% --- Create Directories ---
+% Every run starts from an empty output folder: the previous
+% Dataset_SMAP_MSL folder is deleted.
 if exist('Dataset_SMAP_MSL', 'dir')
     rmdir('Dataset_SMAP_MSL', 's');
 end
@@ -24,17 +35,22 @@ end
 [~,~,~] = mkdir('Dataset_SMAP_MSL/Anomalies');
 [~,~,~] = mkdir('Dataset_SMAP_MSL/Exploratory_Plots');
 
-% --- Configuration Parameters ---
+% Configuration parameters
 DATA_DIR    = 'data/test/';
 WINDOW_SIZE = 250;     % Window length (samples)
 STRIDE      = 100;     % Step between consecutive windows (samples)
 IMAGE_SIZE  = 64;      % A-RP output resolution (pixels x pixels)
 
-%% ========================================================================
-% SECTION 1: DATA INGESTION
-% ========================================================================
+% Variance-ratio threshold (fault std / nominal std) above which an anomaly is
+% labelled Erratic_Behavior. A single constant is used by every branch of the
+% taxonomy heuristic below, so that the label has the same meaning wherever it
+% is assigned.
+ERRATIC_VAR_RATIO_THRESHOLD = 2.0;
+
+%% Section 1: data ingestion
 fprintf('>>> PHASE 1: Data Ingestion...\n');
-% Read the labeled anomalies CSV file
+% Read the labeled anomalies CSV file (one row per channel: chan_id,
+% spacecraft, num_values and anomaly_sequences)
 df_anomalies = readtable('labeled_anomalies.csv', 'PreserveVariableNames', true);
 fprintf('Total labeled channels: %d\n', height(df_anomalies));
 
@@ -42,7 +58,10 @@ fprintf('Total labeled channels: %d\n', height(df_anomalies));
 file_list = dir(fullfile(DATA_DIR, '*.npy'));
 fprintf('Found %d telemetry channels in %s.\n', length(file_list), DATA_DIR);
 
-% --- Generate Global Mission Timeline ---
+% Global timeline: one row per channel (sorted by spacecraft and channel ID),
+% with the channel length in blue and the labeled anomaly intervals in red.
+% The anomaly sequences are stored as Python list strings, e.g.
+% "[[start1, end1], [start2, end2]]", with 0-based indices.
 fig_tl = figure('Name', 'NASA Dataset Timeline', 'Position', [150 150 1200 1000], 'Visible', 'off');
 hold on;
 num_channels = height(df_anomalies);
@@ -65,7 +84,8 @@ ylim([0, num_channels + 1]);
 yticks(1:num_channels);
 yticklabels(flipud(df_plot.chan_id));
 
-% --- Visual Separator SMAP vs MSL ---
+% Visual separator between the MSL and SMAP channels: a dashed line placed
+% at the first SMAP row of the sorted table, with one text label on each side.
 is_smap = strcmp(string(df_plot.spacecraft), "SMAP");
 first_smap_idx = find(is_smap, 1);
 if ~isempty(first_smap_idx) && first_smap_idx > 1
@@ -84,17 +104,21 @@ xlabel('Sample Index', 'FontSize', 18);
 ylabel('Telemetry Channel', 'FontSize', 18);
 title('SMAP and MSL Dataset: Anomaly Locations per Channel', 'FontSize', 20);
 grid on; ax.GridAlpha = 0.4;
+% Empty lines used only to build the legend entries.
 h1 = plot(NaN, NaN, 'Color', [0.2 0.6 0.8], 'LineWidth', 4);
 h2 = plot(NaN, NaN, 'Color', 'r', 'LineWidth', 4);
 legend([h1, h2], {'Nominal Data', 'Labeled Anomaly'}, 'Location', 'northoutside', 'Orientation', 'horizontal');
 exportgraphics(fig_tl, 'Dataset_SMAP_MSL/Exploratory_Plots/Global_Timeline.png', 'Resolution', 150);
 close(fig_tl);
 
-%% ========================================================================
-% SECTION 2: IMAGE EXTRACTION ENGINE & ROUTING
-% ========================================================================
+%% Section 2: image extraction and routing
+% For every channel: anomaly intervals and fault-type classification,
+% exploratory figures, and sliding-window extraction with routing and A-RP
+% generation.
 fprintf('\n>>> PHASE 2: Image Extraction & Routing...\n');
 
+% Window counters (count_skipped: flat windows) and the first A-RP image of
+% each label (used in section 4).
 count_nominal = 0;
 count_anomaly = 0;
 count_skipped = 0;
@@ -105,21 +129,22 @@ example_spikes           = [];
 example_bias             = [];
 example_erratic          = [];
 example_drifting         = [];
+% One metadata row per saved window.
 meta_cells = {};
 meta_row = 0;
 
 for f = 1:length(file_list)
     current_file = file_list(f).name;
     [~, channel_name, ~] = fileparts(current_file);
-    
+
     % Load the NPY file. For SMAP/MSL, telemetry signal is the first column.
     data_mat = readNPY(fullfile(DATA_DIR, current_file));
     telemetry_signal = data_mat(:, 1);
     n_sig = length(telemetry_signal);
-    
+
     fprintf('Processing [%s] (%d/%d) - %d samples...\n', channel_name, f, length(file_list), n_sig);
-    
-    % --- Extract anomaly sequences for this channel ---
+
+    % Anomaly intervals of this channel as an N x 2 matrix [start, end]
     ch_rows = df_anomalies(strcmp(df_anomalies.chan_id, channel_name), :);
     anomaly_ranges = [];
     if ~isempty(ch_rows)
@@ -137,34 +162,54 @@ for f = 1:length(file_list)
             end
         end
     end
-    % --- Taxonomy Classification for each anomaly ---
+    % Taxonomy classification of each anomaly: the fault window is compared
+    % with a nominal reference window of the same channel and assigned one of
+    % the fault types by the rules below.
     anomaly_types = strings(size(anomaly_ranges, 1), 1);
     for a = 1:size(anomaly_ranges, 1)
         a_s = anomaly_ranges(a, 1);
         a_e = anomaly_ranges(a, 2);
         fault_sig = telemetry_signal(a_s:a_e);
-        
+
         % Extract a nominal context window (same length, just before the anomaly)
         len = a_e - a_s + 1;
         nom_start = max(1, a_s - len);
         nom_end   = max(1, a_s - 1);
-        if nom_end > nom_start
+
+        % The pre-anomaly segment can itself overlap a different labeled
+        % anomaly on the same channel (e.g. two close-together events), and a
+        % contaminated reference would corrupt mu_nom and sigma_nom, on which
+        % the whole heuristic below depends. The candidate is therefore
+        % checked against every other anomaly; if it is contaminated, the
+        % post-anomaly segment is tried, and then the fault window itself.
+        pre_overlaps = local_overlaps_other_anomaly(nom_start, nom_end, anomaly_ranges, a);
+
+        if nom_end > nom_start && ~pre_overlaps
             nom_sig = telemetry_signal(nom_start:nom_end);
         else
-            % Fallback if anomaly is at the very beginning
-            nom_sig = telemetry_signal(a_e+1:min(n_sig, a_e+len));
+            post_start = a_e + 1;
+            post_end   = min(n_sig, a_e + len);
+            post_overlaps = local_overlaps_other_anomaly(post_start, post_end, anomaly_ranges, a);
+            if post_end > post_start && ~post_overlaps
+                nom_sig = telemetry_signal(post_start:post_end);
+            else
+                % Both neighbors are contaminated or unavailable — last resort.
+                nom_sig = fault_sig;
+            end
         end
         % Ensure nominal window isn't too short (e.g. less than 10 samples)
         if length(nom_sig) < 10
             nom_sig = fault_sig;
         end
         if isempty(nom_sig), nom_sig = fault_sig; end % Safety fallback
-        
+
+        % Statistics of the reference and fault windows: mean shift, and the
+        % ratio of the standard deviations (reference floored at 1e-6).
         mu_nom = mean(nom_sig);       sigma_nom = std(nom_sig);
         mu_fault = mean(fault_sig);   sigma_fault = std(fault_sig);
         bias_shift = abs(mu_fault - mu_nom);
         var_ratio  = sigma_fault / max(sigma_nom, 1e-6);
-        
+
         % Evaluate if the shift persists after the anomaly (to distinguish Spikes from Bias)
         post_len = min(50, n_sig - a_e);
         if post_len > 10
@@ -174,8 +219,19 @@ for f = 1:length(file_list)
             mu_post = fault_sig(end);
         end
         is_persistent = abs(mu_post - mu_nom) > 3 * max(sigma_nom, 1e-3);
-        
-        % Heuristic Taxonomy Classification
+
+        % Heuristic taxonomy classification, in order of precedence:
+        %   Data_Loss         constant fault window at (almost) zero
+        %   Stuck             constant fault window at a non-zero value
+        %   Spikes            short window (< 150 samples) with a point beyond
+        %                     3 nominal std from the nominal mean, and no
+        %                     persistent shift afterwards
+        %   Bias              persistent shift, or a shift above 2 nominal std
+        %                     with a variance ratio below 2
+        %   Erratic_Behavior  variance ratio above the shared threshold
+        %   Drifting          otherwise, when the linear trend of the window is
+        %                     steeper than 1% of the nominal std per sample
+        %   remaining cases   Spikes if the window is short, Bias otherwise
         if sigma_fault < 1e-6 && abs(mu_fault) < 1e-3
             type_str = "Data_Loss";
         elseif sigma_fault < 1e-6
@@ -186,7 +242,7 @@ for f = 1:length(file_list)
             type_str = "Bias";
         elseif bias_shift > 2 * max(sigma_nom, 1e-3) && var_ratio < 2
             type_str = "Bias";
-        elseif var_ratio > 2.5
+        elseif var_ratio > ERRATIC_VAR_RATIO_THRESHOLD
             type_str = "Erratic_Behavior";
         else
             t_fault = (1:length(fault_sig))';
@@ -195,10 +251,12 @@ for f = 1:length(file_list)
             if drift_rate > 0.01 * max(sigma_nom, 1e-3)
                 type_str = "Drifting";
             else
-                % Fallback mapping into the 6 categories
+                % Fallback mapping into the 6 categories. The Erratic_Behavior
+                % test below repeats the threshold already rejected above, so
+                % it cannot be true at this point.
                 if length(fault_sig) < 150
                     type_str = "Spikes";
-                elseif var_ratio > 1.5
+                elseif var_ratio > ERRATIC_VAR_RATIO_THRESHOLD
                     type_str = "Erratic_Behavior";
                 else
                     type_str = "Bias";
@@ -208,11 +266,12 @@ for f = 1:length(file_list)
         anomaly_types(a) = type_str;
         [~,~,~] = mkdir(fullfile('Dataset_SMAP_MSL/Anomalies', char(type_str)));
     end
-    
-    % --- EXPLORATORY PLOTS FOR THIS CHANNEL ---
+
+    % Exploratory plots of this channel
     ch_label_title = strrep(channel_name, '_', ' ');
-    
-    % 1. Full Signal Plot
+
+    % 1. Full signal plot, downsampled to at most about 10,000 points, with the
+    % labeled anomaly intervals shaded in red
     fig_sig = figure('Name', sprintf('%s - Full Signal with Labels', ch_label_title), ...
         'Position', [200 200 1400 400], 'Visible', 'off');
     hold on;
@@ -227,7 +286,8 @@ for f = 1:length(file_list)
             patch([a_s a_e a_e a_s], [y_lims(1) y_lims(1) y_lims(2) y_lims(2)], ...
                 'r', 'FaceAlpha', 0.25, 'EdgeColor', 'none', 'HandleVisibility', 'off');
         end
-        % Dummy patch for legend
+        % Dummy patch for legend: the patches above are hidden from the
+        % legend; this one is placed before the first sample.
         patch([-10 -5 -5 -10], [0 0 1 1], 'r', 'FaceAlpha', 0.25, 'EdgeColor', 'none', 'DisplayName', 'Labeled Anomaly');
     end
     title(sprintf('%s — Full Telemetry with Labeled Anomaly Regions', ch_label_title), 'FontSize', 20);
@@ -236,14 +296,14 @@ for f = 1:length(file_list)
     exportgraphics(fig_sig, fullfile('Dataset_SMAP_MSL/Exploratory_Plots', sprintf('%s_Signal.png', channel_name)), 'Resolution', 150);
     close(fig_sig);
 
-    % 2. Statistics Plot
+    % 2. Statistics plot: value histogram and autocorrelation up to lag 100
     fig_stat = figure('Name', sprintf('%s - Statistics', ch_label_title), ...
         'Position', [250 250 1000 400], 'Visible', 'off');
     subplot(1, 2, 1);
     histogram(telemetry_signal, 60, 'FaceColor', [0.2 0.6 0.8], 'EdgeColor', 'none');
     title({sprintf('Value Distribution — %s', ch_label_title), ''}, 'FontSize', 18);
     xlabel('Value'); ylabel('Count'); grid on;
-    
+
     subplot(1, 2, 2);
     try
         autocorr(telemetry_signal, 'NumLags', 100);
@@ -259,30 +319,32 @@ for f = 1:length(file_list)
     title({sprintf('Autocorrelation — %s', ch_label_title), ''}, 'FontSize', 18); grid on;
     exportgraphics(fig_stat, fullfile('Dataset_SMAP_MSL/Exploratory_Plots', sprintf('%s_Statistics.png', channel_name)), 'Resolution', 150);
     close(fig_stat);
-    
-    % --- Calculate Global Min/Max for Normalization ---
+
+    % Global min/max of the channel, used to normalise every window.
     % Absolute min/max is strictly required to preserve the shape of extreme anomalies (Spikes).
     % Percentile clipping would flatten them and destroy the structural features in A-RP.
     global_min = min(telemetry_signal);
     global_max = max(telemetry_signal);
     global_safe_range = max(global_max - global_min, 0.02);
-    
-    % --- Sliding Window Processing ---
+
+    % Sliding window processing (the last incomplete window of the channel is
+    % not used)
     total_steps = floor((n_sig - WINDOW_SIZE) / STRIDE) + 1;
     for i = 1:total_steps
         start_idx = (i - 1) * STRIDE + 1;
         end_idx   = start_idx + WINDOW_SIZE - 1;
         window_data = telemetry_signal(start_idx:end_idx);
-        
+
         % Skip flat windows (zero variance) because they cause normalization issues
         if std(window_data) < 1e-10
             count_skipped = count_skipped + 1;
             continue;
         end
-        
-        % --- Routing Logic: Temporal Intersection ---
+
+        % Routing logic: temporal intersection. A window is anomalous if it
+        % overlaps at least one anomaly interval; assigned_type is set only
+        % in that case and is not read otherwise.
         is_anomaly = false;
-        assigned_type = "Contextual";
         for a = 1:size(anomaly_ranges, 1)
             a_start = anomaly_ranges(a, 1);
             a_end   = anomaly_ranges(a, 2);
@@ -295,7 +357,7 @@ for f = 1:length(file_list)
                 break;
             end
         end
-        
+
         if is_anomaly
             target_folder = fullfile('Dataset_SMAP_MSL/Anomalies', char(assigned_type));
             label_str     = assigned_type;
@@ -305,35 +367,45 @@ for f = 1:length(file_list)
             label_str     = "Nominal";
             count_nominal = count_nominal + 1;
         end
-        
-        % --- FEATURE EXTRACTION: Adaptive Recurrence Plot (A-RP) ---
-        % Step 1: Global min-max normalization
+
+        % Feature extraction: Adaptive Recurrence Plot (A-RP)
+        % Step 1: Global min-max normalization (with the channel-wide range
+        % computed above, not a per-window range)
         ch_norm = (window_data - global_min) / global_safe_range;
-        
+
         % Step 2: Piecewise Aggregate Approximation (PAA)
-        bin_size = floor(length(ch_norm) / IMAGE_SIZE);
-        paa = arrayfun(@(b) mean(ch_norm((b-1)*bin_size+1 : b*bin_size)), 1:IMAGE_SIZE);
-        
+        % The bin edges are linspace-based. A fixed bin of
+        % floor(length/IMAGE_SIZE) samples would discard the remainder of the
+        % window: with WINDOW_SIZE=250 and IMAGE_SIZE=64 the bin size is 3,
+        % which reads only 192 of the 250 samples and leaves the last 58
+        % (nearly a quarter of the window) unused. With the linspace-based
+        % edges every bin covers its 1/IMAGE_SIZE share of the window, so the
+        % full 250 samples are always used and a late-window feature (e.g. a
+        % late spike) cannot be dropped.
+        edges = round(linspace(0, length(ch_norm), IMAGE_SIZE + 1));
+        paa = arrayfun(@(b) mean(ch_norm(edges(b)+1 : edges(b+1))), 1:IMAGE_SIZE);
+
         % Step 3: Safety clamp only — do NOT rescale to fill [0,1], since that
         % would erase the global bias-level information deliberately preserved
         % by the global normalization in Step 1.
         paa_01 = min(max(paa, 0), 1);
-        
+
         % Step 4 & 5: Binary recurrence matrix with adaptive threshold
         % Standard RQA literature threshold: 50% of the signal's standard deviation
         epsilon = 0.5 * std(paa_01) + 1e-3;
         D = pdist2(paa_01', paa_01');
         a_rp_image = double(D <= epsilon);
-        
+
         % Step 6: Save as PNG (Invert so recurrence is black dots on white background)
-        rp_visual = uint8(~a_rp_image) * 255; 
+        rp_visual = uint8(~a_rp_image) * 255;
         output_filename = fullfile(target_folder, sprintf('%s_win_%06d.png', channel_name, i));
         imwrite(rp_visual, output_filename);
-        
-        % Save 1D tensor
+
+        % Save 1D tensor: the normalised window, named like the image
         npy_filename = fullfile(target_folder, sprintf('%s_win_%06d.npy', channel_name, i));
         writeNPY(ch_norm, npy_filename);
-        
+
+        % First example image of each label
         if strcmp(label_str, "Nominal") && isempty(example_nominal)
             example_nominal = rp_visual;
         elseif strcmp(label_str, "Data_Loss") && isempty(example_data_loss)
@@ -349,16 +421,16 @@ for f = 1:length(file_list)
         elseif strcmp(label_str, "Drifting") && isempty(example_drifting)
             example_drifting = rp_visual;
         end
-        
-        % Append metadata
+
+        % Append metadata: image file, channel, first and last sample, label
         meta_row = meta_row + 1;
         meta_cells(meta_row, :) = {string(output_filename), string(channel_name), start_idx, end_idx, label_str}; %#ok<SAGROW>
     end
 end
 
-%% ========================================================================
-% SECTION 3: METADATA & DATASET BALANCE REPORT
-% ========================================================================
+%% Section 3: metadata and dataset balance report
+% Metadata table of all saved windows (an empty table with the same columns if
+% no window was saved), window counts and anomaly density, and a bar chart.
 fprintf('\n>>> PHASE 3: Saving Metadata & Balance Report...\n');
 if meta_row > 0
     metadata = cell2table(meta_cells(1:meta_row, :), ...
@@ -383,7 +455,7 @@ fprintf('----------------------------------------------\n');
 fprintf('  Anomaly density    : %.2f%%\n', anomaly_density);
 fprintf('==============================================\n');
 
-% --- Generate Balance Plot ---
+% Balance plot
 fig_bal = figure('Name', 'Dataset Balance Report', 'Position', [100 100 600 400], 'Visible', 'off');
 b = bar([count_nominal, count_anomaly], 'FaceColor', 'flat', 'EdgeColor', 'k', 'LineWidth', 1.2);
 b.CData = [0.2 0.6 0.8; 1.0 0.2 0.2]; % Nominal: blue, Anomaly: red
@@ -394,9 +466,9 @@ grid on;
 exportgraphics(fig_bal, 'Dataset_SMAP_MSL/Exploratory_Plots/Dataset_Balance.png', 'Resolution', 150);
 close(fig_bal);
 
-%% ========================================================================
-% SECTION 4: A-RP VISUAL QUALITY CHECK (one example per class)
-% ========================================================================
+%% Section 4: A-RP visual quality check (one example per class)
+% First A-RP image saved for each label; labels without any window are omitted.
+% The figure is shown on screen after it is exported.
 examples     = {example_nominal, example_data_loss, example_stuck, example_spikes, example_bias, example_erratic, example_drifting};
 class_labels = {'Nominal', 'Data Loss', 'Stuck', 'Spikes', 'Bias', 'Erratic', 'Drift'};
 available    = ~cellfun(@isempty, examples);
@@ -421,9 +493,11 @@ else
     fprintf('Warning: no example images captured.\n');
 end
 
-%% ========================================================================
-% SECTION 5: ROUTING VERIFICATION (RAW SIGNAL SPOT-CHECK)
-% ========================================================================
+%% Section 5: routing verification (raw signal spot-check)
+% Up to n_examples_per_class windows are drawn at random from the nominal
+% windows and from the anomalous windows of any type. The raw channel is
+% loaded again and the window is plotted, with the labeled anomaly
+% intervals that overlap it shaded in red (anomalous windows only).
 fprintf('\n>>> PHASE 5: Routing Verification (raw signal spot-check)\n');
 verify_labels = ["Nominal", "Any_Anomaly"];
 n_examples_per_class = 3;
@@ -432,39 +506,39 @@ plot_row = 1;
 
 for lbl_idx = 1:length(verify_labels)
     lbl = verify_labels(lbl_idx);
-    
+
     if lbl == "Nominal"
         rows_lbl = metadata(metadata.Label == "Nominal", :);
     else
         rows_lbl = metadata(metadata.Label ~= "Nominal", :);
     end
-    
+
     if isempty(rows_lbl)
         fprintf('  [%s] No windows found.\n', lbl);
         continue;
     end
-    
+
     % Pick random rows for this label
     n_pick = min(n_examples_per_class, height(rows_lbl));
     pick_idx = randperm(height(rows_lbl), n_pick);
-    
+
     for j = 1:n_pick
         r = rows_lbl(pick_idx(j), :);
         ch_name = r.Channel;
         actual_label = r.Label;
-        
+
         % Load raw telemetry
         data_mat = readNPY(fullfile(DATA_DIR, ch_name + ".npy"));
         raw_signal = data_mat(:, 1);
         s_idx = r.StartSample;
         e_idx = min(r.EndSample, length(raw_signal));
         window_raw = raw_signal(s_idx:e_idx);
-        
+
         subplot(2, n_examples_per_class, plot_row);
         plot(window_raw, 'Color', [0 0.45 0.74], 'LineWidth', 1.2);
         title(sprintf('%s | %s', actual_label, ch_name), 'FontSize', 20, 'Interpreter', 'none');
         xlabel('Sample'); grid on;
-        
+
         % Overlay the red area if it is an anomaly
         if lbl == "Any_Anomaly"
             ch_rows_chk = df_anomalies(strcmp(df_anomalies.chan_id, ch_name), :);
@@ -500,3 +574,26 @@ set(fig_verify, 'Visible', 'on'); % Show the verification figure at the end
 
 fprintf('\n>>> PIPELINE COMPLETE. Dataset saved to Dataset_SMAP_MSL/\n');
 set(0, 'DefaultFigureWindowStyle', 'normal');
+
+%% Local functions
+function does_overlap = local_overlaps_other_anomaly(range_start, range_end, anomaly_ranges, self_idx)
+% True if [range_start, range_end] overlaps any anomaly in anomaly_ranges
+% other than the one at self_idx (the anomaly currently being classified).
+% Used to reject a candidate "nominal" reference window that actually falls
+% inside a different labeled anomaly.
+    does_overlap = false;
+    if range_end < range_start
+        return;
+    end
+    for chk = 1:size(anomaly_ranges, 1)
+        if chk == self_idx
+            continue;
+        end
+        chk_s = anomaly_ranges(chk, 1);
+        chk_e = anomaly_ranges(chk, 2);
+        if max(range_start, chk_s) <= min(range_end, chk_e)
+            does_overlap = true;
+            return;
+        end
+    end
+end
