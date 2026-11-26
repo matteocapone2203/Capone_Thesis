@@ -28,12 +28,18 @@ Here:
              and Rare_Events (the classes that the first fine-tuning did not
              improve); the denoising objective covers every class.
 
+The configuration in use takes its Erratic_Behavior segments from the run
+winr, checkpoint selected at iteration 300 (cache/ft19pools/winr). Training
+settings are those of exp13_finetune (600 iterations, batch 28, K_GRAD 5,
+adversarial weight 0.1, EMA 0.98, a checkpoint every 100 iterations); the
+window discriminator works on windows averaged to WIN_LEN = 1000 samples.
+
 The official checkpoint and pools are only read. Checkpoints go to
 cache/ft19_<run>/, selection pools to cache/ft19sel/, evaluation pools to
 cache/ft19pools/<run>/.
 
 Usage: python exp19_finetune2.py train <win|winr>
-       python exp19_finetune2.py selpools | select | pools | eval | cnn <seg|win|winr>
+       python exp19_finetune2.py selpools | select | pools | eval <seg|win|winr>
        ("seg" are the checkpoints of exp13_finetune; eval with TC_SPLIT=channel
        and NT_SPLIT=channel for the held-out protocol)
 """
@@ -61,25 +67,30 @@ device = F13.device
 
 
 def ckpt_dir(run):
+    """Checkpoint folder of a run ("seg" points to the checkpoints of exp13_finetune)."""
     return os.path.join(B.HERE, "cache", "ft" if run == "seg" else f"ft19_{run}")
 
 
 def checkpoints(run):
+    """Iterations of the stored checkpoints of a run, with 0 standing for the official model."""
     d = ckpt_dir(run)
     its = sorted(int(f[3:-4]) for f in os.listdir(d) if f.startswith("ft_") and f[3:-4].isdigit())
     return [0] + its
 
 
 def ckpt_path(run, it):
+    """Path of the checkpoint of a run at a given iteration (official checkpoint for iteration 0)."""
     return F13.OFFICIAL if it == 0 else os.path.join(ckpt_dir(run), f"ft_{it}.pth")
 
 
 def sel_pool_path(run, it, c, s):
+    """Path of the selection pool of a class and seed for a checkpoint of a run."""
     sub = "official" if it == 0 else f"{run}_{it}"
     return os.path.join(B.HERE, "cache", "ft19sel", sub, f"pool_{c}_{s}.npy")
 
 
 def pool_size(c):
+    """Number of segments in the official pool of a class (seed 0)."""
     return len(np.load(os.path.join(F13.OFFICIAL_POOLS, f"pool_{c}_0.npy"), mmap_mode="r"))
 
 
@@ -129,11 +140,13 @@ def compose_windows(xf, cls, wins, g):
 
 
 def real_window_batch(cls, wins, g):
+    """Batch of real averaged windows, one random window of the class of each entry of cls."""
     return torch.stack([wins[int(c)]["ds"][int(torch.randint(0, len(wins[int(c)]["a"]), (1,), generator=g))]
                         for c in cls])[:, None, :]
 
 
 def train(run):
+    """Fine-tune the official segment model with the segment and window discriminators of a run."""
     out_dir = ckpt_dir(run)
     os.makedirs(out_dir, exist_ok=True)
     net, ck = F13.load_model(F13.OFFICIAL)
@@ -199,6 +212,7 @@ def train(run):
 # ---------------------------------------------------------------------------------------------- selection
 
 def selpools(run):
+    """Sample the selection pools of every checkpoint of a run on the selection seeds."""
     for it in checkpoints(run):
         todo = [(c, s) for c in B.CLASSES for s in SEL_SEEDS if not os.path.exists(sel_pool_path(run, it, c, s))]
         if not todo:
@@ -216,7 +230,7 @@ def selpools(run):
 
 
 def use_pools(path_fn):
-    """Points the adopted compositions at the pools given by path_fn(class, seed)."""
+    """Point the compositions in use at the pools given by path_fn(class, seed)."""
     import nasa_eval as NE
     import tc_eval as E
     E.segments_for = lambda ctx, seed, n, rng: U.snap_constant_segments(
@@ -225,6 +239,7 @@ def use_pools(path_fn):
 
 
 def window_score(cname, seeds):
+    """Random-forest window score of the composition in use for a class, one value per seed."""
     import exp10_noise as NZ
     import exp7_nasa_outside as N7
     import nasa_eval as NE
@@ -244,6 +259,7 @@ def window_score(cname, seeds):
 
 
 def segment_score(cname, path_fn, seeds):
+    """Random-forest segment score of the pools given by path_fn against the real segments of a class."""
     _, meta = B.pool()
     seg = np.load(os.path.join(B.HERE, "cache", "segments.npy"))
     r = seg[meta.cls.values == cname]
@@ -257,6 +273,7 @@ def segment_score(cname, path_fn, seeds):
 
 
 def select(run):
+    """Score every checkpoint of a run and keep, per class, the one with the lowest mean window score."""
     path = os.path.join(B.HERE, "results", f"exp19_select_{run}.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
     for it in checkpoints(run):
@@ -283,10 +300,12 @@ def select(run):
 # --------------------------------------------------------------------------------------------- evaluation
 
 def pool_dir(run):
+    """Folder of the evaluation pools of a run."""
     return os.path.join(B.HERE, "cache", "ft19pools", run)
 
 
 def pools(run):
+    """Write the evaluation pools of a run from the selected checkpoint of every class."""
     sel = json.load(open(os.path.join(B.HERE, "results", f"exp19_selection_{run}.json")))
     os.makedirs(pool_dir(run), exist_ok=True)
     for c, it in sel.items():
@@ -309,6 +328,7 @@ def pools(run):
 
 
 def evaluate(run):
+    """Evaluate the compositions in use with the pools of a run on the ESA and NASA classes."""
     import exp10_noise  # noqa: F401  (registers TCSn)
     import exp7_nasa_outside  # noqa: F401  (registers N3p)
     import nasa_eval as NE

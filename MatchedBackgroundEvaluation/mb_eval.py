@@ -30,12 +30,11 @@ import time
 import numpy as np
 import torch
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-DIFF = os.path.join(_ROOT, "Scripts", "Diffusion")
-OUT = _HERE
+OUT = os.path.dirname(os.path.abspath(__file__))
+TESI = os.path.dirname(OUT)
+DIFF = os.path.join(TESI, "Scripts", "Diffusion")
 sys.path.insert(0, DIFF)
-sys.path.insert(0, os.path.join(_ROOT, "Scripts", "Utils"))
+sys.path.insert(0, os.path.join(TESI, "Scripts", "Utils"))
 import common_utils as cu
 import common_utils_V3 as cu3
 import ConditionalDiffusionUNet_Unified as U

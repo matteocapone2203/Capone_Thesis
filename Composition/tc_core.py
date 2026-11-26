@@ -113,8 +113,8 @@ def sinusoid_fit(r, period):
     return basis @ np.linalg.lstsq(basis, r - np.mean(r), rcond=None)[0]
 
 
-def fit_texture(x, slow=None, mask=None):
-    """Texture parameters of a window (dict with TEX_KEYS), estimated on the samples flagged by mask."""
+def fit_texture(x, slow=None, mask=None, return_masks=False):
+    """Texture parameters of a window (dict with TEX_KEYS), estimated on the samples flagged by mask; with return_masks also the up and down toggle masks."""
     x = np.asarray(x, dtype=np.float64)
     if slow is None:
         slow = slow_part(x)
@@ -163,7 +163,7 @@ def fit_texture(x, slow=None, mask=None):
             absolute = bool(mad_abs < 0.5 * mad_rel)
         out[f"abs_{key}"] = float(absolute)
         out[f"lvl_{key}"] = float(np.median(x[m])) if k else 0.0
-    return out
+    return (out, up, dn) if return_masks else out
 
 
 def ar1(n, phi, rng):

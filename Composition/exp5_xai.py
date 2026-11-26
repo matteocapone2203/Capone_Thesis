@@ -111,6 +111,7 @@ def class_sets(cname):
 
 # ----------------------------------------------------------------------------- A: discriminative random forest
 def rf_explain(real, synth, seed):
+    """Random forest real-versus-synthetic classifier and permutation importances of its features."""
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.inspection import permutation_importance
     from sklearn.model_selection import train_test_split
@@ -136,6 +137,7 @@ class WinCNN(nn.Module):
     """Four convolutional stages on the window and its scaled first difference, global mean and max pooling."""
 
     def __init__(self):
+        """Build the small 1D convolutional real-versus-synthetic classifier."""
         super().__init__()
         ch = [2, 16, 32, 64, 64]
         layers = []
@@ -145,6 +147,7 @@ class WinCNN(nn.Module):
         self.head = nn.Linear(2 * ch[-1], 1)
 
     def forward(self, x):
+        """Score a batch of windows, using the window and its scaled first difference."""
         x = torch.cat([x, 10 * torch.diff(x, dim=-1, prepend=x[..., :1])], dim=1)
         h = self.f(x)
         return self.head(torch.cat([h.mean(dim=-1), h.amax(dim=-1)], dim=1)).squeeze(-1)
@@ -182,6 +185,7 @@ def zone_shares(sal, iv):
 
 
 def cnn_explain(real, iv_r, synth, iv_s, seed):
+    """Train the CNN real-versus-synthetic classifier and return its accuracy and saliency summary."""
     from sklearn.model_selection import train_test_split
     X = np.concatenate([real, synth]).astype(np.float32)
     y = np.concatenate([np.ones(len(real)), np.zeros(len(synth))]).astype(np.float32)
@@ -226,7 +230,8 @@ def cnn_explain(real, iv_r, synth, iv_s, seed):
 
 # ----------------------------------------------------------------------------- C: U-Net attention and class effect
 def unet_explain(classes):
-    ck = torch.load(os.path.join(B.REPO_ROOT, "Scripts", "Diffusion", "ConditionalDiffusionUNet_Unified.pth"),
+    """Saliency of the segment model inputs per class."""
+    ck = torch.load(os.path.join(B.TESI, "Scripts", "Diffusion", "ConditionalDiffusionUNet_Unified.pth"),
                     map_location=device, weights_only=False)
     net = ConditionalUNet1D(num_classes=len(ck["class_names"]), base_ch=ck["base_ch"]).to(device)
     net.load_state_dict(ck["state_dict"])

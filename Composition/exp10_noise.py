@@ -1,4 +1,4 @@
-﻿"""
+"""
 Noise of the ESA acquisition chain resampled from real residuals.
 
 The peephole diagnosis (exp8_peephole.py) and the texture calibration
@@ -112,6 +112,7 @@ def window_parts(ctx, seed, n, allowed, scaled, outside=False):
 
 
 def method(ctx, seed, n, allowed, mode=(False, False), return_iv=False):
+    """Compose n synthetic windows with chain noise resampled from real residuals."""
     parts, rng = window_parts(ctx, seed, n, allowed, *mode)
     out = np.empty((n, B.L), dtype=np.float32)
     iv = np.empty((n, 2), dtype=int)
@@ -132,6 +133,7 @@ for _m, _md in MODES.items():
 
 
 def default_split(ctx, s):
+    """Default split of the real windows of a class: evaluation subset and the windows allowed for pairing."""
     N = len(ctx.real)
     n = min(N, B.N_MAX)
     pick = np.sort(np.random.default_rng(s).choice(N, n, replace=False)) if N > n else np.arange(N)
@@ -141,6 +143,7 @@ def default_split(ctx, s):
 
 
 def cnn_eval(classes, methods):
+    """CNN discriminator evaluation of the listed classes and methods, cached in a JSON file."""
     path = os.path.join(B.HERE, "results", "exp10_noise_cnn.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
     X.OUT = os.path.join(B.HERE, "exp10_noise")
@@ -194,6 +197,7 @@ def export_simulink(cname, mname="TCSn"):
 
 
 def compare_simulink(cname):
+    """Compare the Python composition with the Simulink output of the same windows."""
     ctx = E.Ctx(cname)
     pick, _ = default_split(ctx, 0)
     sim = os.path.join(B.HERE, "simulink")

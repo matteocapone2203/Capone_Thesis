@@ -54,6 +54,7 @@ _feat = {}
 
 
 def feats(key, w):
+    """Feature matrix of a window set, cached by key."""
     if key is None:
         return B.cu.extract_features(w)
     if key not in _feat:
@@ -62,6 +63,7 @@ def feats(key, w):
 
 
 def channel_split(channels, s, cap=B.N_MAX):
+    """Split the channels into two halves and cap the number of windows taken per half."""
     ch = np.unique(channels)
     rng = np.random.default_rng(s)
     half = set(rng.choice(ch, len(ch) // 2, replace=False))
@@ -76,20 +78,23 @@ def channel_split(channels, s, cap=B.N_MAX):
 
 
 def nominal(src):
+    """Nominal windows of one source and their channel names."""
     x = np.load(os.path.join(B.HERE, "cache", f"nominal_{src}.npy"), mmap_mode="r")
     ch = pd.read_csv(os.path.join(B.HERE, "cache", f"nominal_{src}.csv")).channel.values
     return x, ch
 
 
 def as_window(x):
+    """Resample a window to the common length when needed."""
     return NE.upsample(x) if len(x) != B.L else np.asarray(x, dtype=np.float32)
 
 
-def run(src, sets):
+def run(src, sets, tag=None):
+    """Train classifiers on synthetic windows and test them on real faults of unseen channels."""
     ctxs = {c: (NE.NCtx(c) if src == "NASA" else E.Ctx(c)) for c in CLASSES[src]}
     methods = NE.METHODS if src == "NASA" else E.METHODS
     nx, nch = nominal(src)
-    tag = f"exp14_downstream_{src}" + ("_ft" if FT else "")
+    tag = tag or f"exp14_downstream_{src}" + ("_ft" if FT else "")
     path = os.path.join(B.HERE, "results", f"{tag}.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
     for st in sets:

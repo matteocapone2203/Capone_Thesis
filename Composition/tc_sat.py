@@ -29,7 +29,7 @@ import bs_common as B
 import tc_core as T
 import tc_eval as E
 
-SAT_PATH = os.path.join(B.REPO_ROOT, "MatlabBaseline_Pointing_V3.mat")
+SAT_PATH = os.path.join(B.TESI, "MatlabBaseline_Pointing_V3.mat")
 CYCLES = 1.5
 _sat = None
 
@@ -83,6 +83,7 @@ def sat_slow(seg, b, chunk, keep_lines):
 
 
 def method(ctx, seed, n, allowed, keep_lines):
+    """Compose n windows with the acquisition chain applied over the satellite dynamics."""
     rng = np.random.default_rng(seed)
     sat_rng = np.random.default_rng(seed + 101)
     segs = E.segments_for(ctx, seed, n, rng)

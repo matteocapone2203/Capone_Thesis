@@ -97,8 +97,7 @@ def autocast_ctx(device: torch.device, enabled: bool):
 # Root folder of the prepared datasets; the environment variable takes
 # precedence so that the scripts run unchanged on another machine.
 DEFAULT_DATASET_ROOT = os.environ.get(
-    "DATASET_ROOT",
-    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "Datasets"),
+    "TESI_DATASET_ROOT", r"C:\Users\USER\Documents\MATLAB\THESIS\Datasets"
 )
 
 # The NASA (SMAP/MSL) dataset uses a 6-class fault taxonomy (Bias, Drifting,
@@ -169,7 +168,7 @@ def load_fault_windows(dataset: str, fault_class: str, root: str = None,
             f"Dataset directory not found: {dataset_dir}\n"
             f"-> Run the MATLAB data-preparation pipeline first "
             f"(SMAP_MSL_Pipeline.m for NASA, ESA.m for ESA), or set the "
-            f"DATASET_ROOT environment variable / --dataset-root flag "
+            f"TESI_DATASET_ROOT environment variable / --dataset-root flag "
             f"to point at your Datasets folder."
         )
 
@@ -268,7 +267,7 @@ def load_all_classes(dataset: str, classes=None, root: str = None,
             f"Dataset directory not found: {dataset_dir}\n"
             f"-> Run the MATLAB data-preparation pipeline first "
             f"(SMAP_MSL_Pipeline.m for NASA, ESA.m for ESA), or set the "
-            f"DATASET_ROOT environment variable / --dataset-root flag "
+            f"TESI_DATASET_ROOT environment variable / --dataset-root flag "
             f"to point at your Datasets folder."
         )
     if classes is None:
@@ -495,6 +494,7 @@ def evaluate_synthetic_quality(real: np.ndarray, synthetic: np.ndarray,
     def _safe(name, fn):
         # Run a single metric, catching any exception so that one failing
         # metric (e.g. due to too little data) does not abort the others.
+        """Call a function and return None when it raises an exception."""
         try:
             return fn()
         except Exception as exc:
@@ -563,7 +563,7 @@ def build_arg_parser(default_epochs: int, default_batch_size: int,
                          "(Bias, Drifting, Erratic_Behavior, Spikes, Stuck, Data_Loss).")
     p.add_argument("--dataset-root", type=str, default=None,
                     help="Override the Datasets root folder "
-                         "(default: %s or $DATASET_ROOT)." % DEFAULT_DATASET_ROOT)
+                         "(default: %s or $TESI_DATASET_ROOT)." % DEFAULT_DATASET_ROOT)
     p.add_argument("--epochs", type=int, default=default_epochs)
     p.add_argument("--batch-size", type=int, default=default_batch_size)
     p.add_argument("--seed", type=int, default=42)

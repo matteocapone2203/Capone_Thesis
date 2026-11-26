@@ -1,6 +1,6 @@
 function [rr, vv] = kep2car (a, e, i, OM, om, th, mu)
 
-% Transformation from Keplerian parameters to cartesian coordinates
+% Trasformation from Keplerian parameters to cartesian coordinates
 %
 % ----------------------------------------------------------------
 % Input arguments:

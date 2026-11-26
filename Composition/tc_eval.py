@@ -28,13 +28,14 @@ import common_utils_V3 as cu3
 import ConditionalDiffusionUNet_Unified as U
 import tc_core as T
 
-MB_POOLS = os.path.join(B.REPO_ROOT, "MatchedBackgroundEvaluation", "pools")
+MB_POOLS = os.path.join(B.TESI, "MatchedBackgroundEvaluation", "pools")
 K_NN = int(os.environ.get("TC_K", "0"))
 # Share of the held-out bank among which the paired window is drawn (soft nearest-neighbour pairing).
 K_FRAC = float(os.environ.get("TC_KFRAC", "0.1"))
 
 
 def k_pairing(n_cand):
+    """Number of nearest neighbours used in the pairing for a given number of candidates."""
     return K_NN if K_NN > 0 else max(1, int(round(K_FRAC * n_cand)))
 
 
@@ -46,6 +47,7 @@ FEAT_COLS = [f"f{c}" for c in range(7)] + ([f"g{c}" for c in range(4)] if FEAT_S
 
 
 def pair_features(segs):
+    """Feature vector of the segments used to pair them with real windows."""
     f = T.seg_features(segs)
     return np.hstack([f, T.seg_features_extra(segs)]) if FEAT_SET == "ext" else f
 
@@ -57,6 +59,7 @@ class Ctx:
     """Per-class data shared by the methods."""
 
     def __init__(self, cname):
+        """Load the real windows, the chain bank and the segments of one ESA class."""
         self.cname = cname
         self.real, self.meta = B.real_class(cname)
         self.bank = pd.read_csv(os.path.join(B.HERE, "cache", f"bank_{cname}{T.BANK_TAG}.csv"))
@@ -105,6 +108,7 @@ GS = os.environ.get("TC_GS", "")
 
 def segments_for(ctx, seed, n, rng):
     # Empty TC_GS: official pools at the adopted guidance scale; otherwise the pools sampled by gen_guidance.py.
+    """Generated segments of one class with the constant share of the real class."""
     pool = np.load(os.path.join(B.HERE, "cache", "gpools", f"pool_{ctx.cname}_g{float(GS):g}_{seed}.npy") if GS
                    else os.path.join(MB_POOLS, f"pool_{ctx.cname}_{seed}.npy"))
     return U.snap_constant_segments(U.match_constant_fraction(pool, n, ctx.share, rng))
@@ -139,6 +143,7 @@ def normalize(y, b):
 
 
 def method_tc(ctx, seed, n, allowed, random_pairing=False, real_segments=False, learned=False):
+    """Compose n windows through the acquisition chain, with configurable pairing and segment source."""
     rng = np.random.default_rng(seed)
     if real_segments:
         # Diagnostic: segments of held-out real windows in place of the generated ones.
@@ -223,6 +228,7 @@ METHODS = {
 
 
 def run(classes, methods, tag, seeds=B.SEEDS, save_examples=True):
+    """Evaluate the listed ESA classes and methods and store the scores in a JSON file."""
     res_path = os.path.join(B.HERE, "results", f"{tag}.json")
     os.makedirs(os.path.dirname(res_path), exist_ok=True)
     res = json.load(open(res_path)) if os.path.exists(res_path) else {}

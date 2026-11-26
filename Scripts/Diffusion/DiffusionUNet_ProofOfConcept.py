@@ -51,6 +51,7 @@ plt.rcParams.update({
 class ResidualBlock1D(nn.Module):
     """Conv1d residual block with GroupNorm and additive time-step embedding injection; projects the input to out_ch via a 1x1 skip convolution when in_ch differs from out_ch."""
     def __init__(self, in_ch, out_ch, time_dim, kernel_size=9):
+        """Two convolutions with group normalization and a time-embedding shift."""
         super().__init__()
         padding = kernel_size // 2
         self.conv1 = nn.Conv1d(in_ch, out_ch, kernel_size, padding=padding)
@@ -72,6 +73,7 @@ class ResidualBlock1D(nn.Module):
 class SinusoidalPositionEmbeddings(nn.Module):
     """Maps an integer diffusion time step to a fixed-size sinusoidal embedding, giving the network a continuous representation of the current noise level."""
     def __init__(self, dim):
+        """Store the embedding dimension."""
         super().__init__()
         self.dim = dim
 
@@ -95,6 +97,7 @@ class Attention1D(nn.Module):
     of which time steps the model attended to most.
     """
     def __init__(self, channels):
+        """Multi-head self-attention with group normalization over the time axis."""
         super().__init__()
         self.mha = nn.MultiheadAttention(embed_dim=channels, num_heads=4, batch_first=True)
         self.norm = nn.GroupNorm(min(8, channels), channels)
@@ -119,6 +122,7 @@ class UNet1D(nn.Module):
     output as a skip connection to recover fine-grained detail.
     """
     def __init__(self, in_channels=1, base_ch=64, ch_mults=(1, 2, 4), time_dim=128):
+        """Build the encoder, the attention bottleneck and the decoder with skip connections."""
         super().__init__()
         # Diffusion-step embedding: sinusoidal features refined by a small MLP.
         self.time_embed = nn.Sequential(
@@ -227,6 +231,7 @@ class EMA:
     the averaged weights typically produce smoother, more stable samples.
     """
     def __init__(self, model, decay=0.995):
+        """Keep an exponential moving average copy of the model weights."""
         self.decay = decay
         self.shadow = copy.deepcopy(model)
         self.shadow.eval()

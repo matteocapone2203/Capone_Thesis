@@ -2,7 +2,7 @@
 Discriminator-guided fine-tuning of a copy of the official segment model.
 
 The official checkpoint is only read; the fine-tuned weights are written to
-cache/ft/. A conditional discriminator (projection
+BaselineStudy/cache/ft/. A conditional discriminator (projection
 discriminator, spectral normalization) learns to separate the real segments of
 every class from the segments sampled by the model with the DDIM sampler and
 the adopted per-class guidance scales. The model is updated with
@@ -55,8 +55,8 @@ EVAL_N = 200
 EVAL_SEED = 100
 FT_DIR = os.path.join(B.HERE, "cache", "ft")
 POOL_DIR = os.path.join(B.HERE, "cache", "ftpools")
-OFFICIAL = os.path.join(B.REPO_ROOT, "Scripts", "Diffusion", "ConditionalDiffusionUNet_Unified.pth")
-OFFICIAL_POOLS = os.path.join(B.REPO_ROOT, "MatchedBackgroundEvaluation", "pools")
+OFFICIAL = os.path.join(B.TESI, "Scripts", "Diffusion", "ConditionalDiffusionUNet_Unified.pth")
+OFFICIAL_POOLS = os.path.join(B.TESI, "MatchedBackgroundEvaluation", "pools")
 
 args = U.build_arg_parser().parse_args([])
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -66,6 +66,7 @@ STEPS = torch.unique(torch.linspace(0, T - 1, args.ddim_steps, device=device).ro
 
 
 def load_model(path):
+    """Load a segment diffusion checkpoint and return the network and the checkpoint dictionary."""
     ck = torch.load(path, map_location=device, weights_only=False)
     net = ConditionalUNet1D(num_classes=len(ck["class_names"]), base_ch=ck["base_ch"]).to(device)
     net.load_state_dict(ck["state_dict"])
@@ -76,6 +77,7 @@ class SegDisc(nn.Module):
     """Projection discriminator on a segment and its first difference."""
 
     def __init__(self, n_classes, ch=48):
+        """Build the spectrally normalized 1D convolutional discriminator."""
         super().__init__()
         sn = nn.utils.spectral_norm
         self.body = nn.Sequential(
@@ -88,6 +90,7 @@ class SegDisc(nn.Module):
         self.emb = sn(nn.Embedding(n_classes, 8 * ch))
 
     def forward(self, x, y):
+        """Score a batch of segments, using the segment and its first difference as inputs."""
         d = F.pad(x[:, :, 1:] - x[:, :, :-1], (1, 0)) * 10.0
         h = self.body(torch.cat([x, d], dim=1))
         h = torch.cat([h.mean(dim=2), h.amax(dim=2)], dim=1)
@@ -111,6 +114,7 @@ def sample_with_grad(net, y, gs):
 
 
 def real_segments(class_names):
+    """Real segments per class index, scaled to the range from -1 to 1."""
     _, meta = B.pool()
     seg = np.load(os.path.join(B.HERE, "cache", "segments.npy"))
     return {ci: torch.from_numpy(seg[meta.cls.values == c][:, None, :] * 2.0 - 1.0).float().to(device)
@@ -118,6 +122,7 @@ def real_segments(class_names):
 
 
 def gen(net, ci, n, seed, gs, chunk=400):
+    """Generate n segments of one class with guidance scale gs, in chunks to bound GPU memory."""
     torch.manual_seed(seed)
     parts = []
     for start in range(0, n, chunk):
@@ -130,6 +135,7 @@ def gen(net, ci, n, seed, gs, chunk=400):
 
 
 def seg_score(net, class_names, real, seed=EVAL_SEED, n=EVAL_N):
+    """Discriminator score per class between real and generated segments."""
     out = {}
     for ci, c in enumerate(class_names):
         r = ((real[ci][:, 0].cpu().numpy() + 1) / 2)
@@ -139,6 +145,7 @@ def seg_score(net, class_names, real, seed=EVAL_SEED, n=EVAL_N):
 
 
 def train():
+    """Fine-tune a copy of the segment model against the discriminator and save the best checkpoint."""
     os.makedirs(FT_DIR, exist_ok=True)
     net, ck = load_model(OFFICIAL)
     names = ck["class_names"]

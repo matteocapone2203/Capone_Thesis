@@ -13,9 +13,8 @@ import os
 import numpy as np
 import pandas as pd
 
-# Dataset root, as in common_utils.DEFAULT_DATASET_ROOT.
+ROOT = os.environ.get("TESI_DATASET_ROOT", r"C:\Users\USER\Documents\MATLAB\THESIS\Datasets")
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.environ.get("DATASET_ROOT", os.path.join(os.path.dirname(HERE), "Datasets"))
 OUT = os.path.join(HERE, "cache")
 L = 10000
 SEED = 42
@@ -50,6 +49,7 @@ def channel_of(path, source):
 
 
 def main():
+    """Build the real evaluation pool of every class and write the data and metadata to the cache."""
     os.makedirs(OUT, exist_ok=True)
     rows, data = [], []
     for label, (source, cls) in enumerate([("NASA", c) for c in NASA_CLASSES] + [("ESA", c) for c in ESA_CLASSES]):

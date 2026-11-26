@@ -41,6 +41,7 @@ def side_fit(slow, lo, hi):
 
 
 def build(cname):
+    """Fit the acquisition-chain parameters on every real window of a class and return them as a table."""
     data, meta = B.pool()
     idx = np.where(meta.cls.values == cname)[0]
     iv_all = np.load(os.path.join(B.HERE, "cache", "intervals.npy"))

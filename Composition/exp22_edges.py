@@ -61,6 +61,7 @@ STEP_W = 20
 
 
 def segment_slow_sp(segment, dur, keep=4.0, slow_kernel=T.SLOW_KERNEL):
+    """Stretch a segment onto the interval while keeping its spikes at their original width."""
     s = np.asarray(segment, dtype=np.float64)
     if dur < 2 * len(s):
         return _orig(segment, dur, keep, slow_kernel)
@@ -89,6 +90,7 @@ _jumps = {}
 
 
 def real_jumps(cname, real, bank):
+    """Edge jumps of the real windows of a class, cached per class."""
     if cname not in _jumps:
         _jumps[cname] = np.array([edge_jumps(real[j].astype(np.float64), int(bank.lo[j]), int(bank.hi[j]))
                                   for j in range(len(real))])
@@ -103,6 +105,7 @@ def anchored_sat_slow(jumps):
     chunk and the levels inside the interval are unchanged.
     """
     def sat_slow(seg, b, chunk, keep_lines):
+        """Slow segment with the saturation bounds of the bank applied."""
         y = _sat_slow(seg, b, chunk, keep_lines)
         lo, hi, n = int(b.lo), int(b.hi), len(y)
         jl, jr = (0.0, 0.0) if jumps is None else jumps[b.name]
@@ -123,6 +126,7 @@ _sat_slow = S.sat_slow
 def variant(fn, sp, anchor=None):
     """Runs fn with the spike-preserving stretch (sp) and the side anchoring (None, "zero" or "real")."""
     def run(ctx, *a, **k):
+        """Evaluation loop with the edge-preserving slow segment."""
         T.segment_slow = segment_slow_sp if sp else _orig
         if anchor:
             S.sat_slow = anchored_sat_slow(real_jumps(ctx.cname, ctx.real, ctx.bank) if anchor == "real" else None)
@@ -134,6 +138,7 @@ def variant(fn, sp, anchor=None):
 
 
 def _tcsn(c, s, n, a, return_iv=False):
+    """Composition with resampled chain noise and the toggle stage enabled."""
     return NZ.method(c, s, n, a, NZ.MODES["TCSn"], return_iv=return_iv)
 
 
@@ -169,6 +174,7 @@ def edge_pairing(keep):
     without moving them.
     """
     def window_parts(ctx, seed, n, allowed, scaled, outside=False):
+        """Window parts with the pairing that keeps the window edges."""
         rng = np.random.default_rng(seed)
         sat_rng = np.random.default_rng(seed + 101)
         nrng = np.random.default_rng(seed + 307)
@@ -199,7 +205,9 @@ def edge_pairing(keep):
 
 
 def paired_on_edges(keep, sp=True):
+    """Composition whose pairing prefers real windows with similar edge jumps."""
     def run(ctx, s, n, a, return_iv=False):
+        """Evaluation loop with the edge pairing."""
         old = NZ.window_parts
         NZ.window_parts = edge_pairing(keep)
         try:
@@ -232,6 +240,7 @@ def steps(x, lo, hi, w=STEP_W):
 
 
 def step_report(classes):
+    """Summary of the edge-jump statistics of real and synthetic windows per class."""
     res = {}
     for cname in classes:
         ctx = E.Ctx(cname)
@@ -253,6 +262,7 @@ def step_report(classes):
 
 
 def cnn_eval(classes, methods):
+    """CNN discriminator evaluation of the listed classes and methods, cached in a JSON file."""
     import exp5_xai as X
     path = os.path.join(B.HERE, "results", "exp22_edges_cnn.json")
     res = json.load(open(path)) if os.path.exists(path) else {}

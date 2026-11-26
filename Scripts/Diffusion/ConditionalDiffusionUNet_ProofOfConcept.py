@@ -80,6 +80,7 @@ class ConditionalUNet1D(UNet1D):
     classifier-free guidance at sampling time.
     """
     def __init__(self, num_classes, in_channels=1, base_ch=64, ch_mults=(1, 2, 4), time_dim=128):
+        """Build the U-Net with a class embedding and an extra null class for guidance."""
         super().__init__(in_channels=in_channels, base_ch=base_ch, ch_mults=ch_mults, time_dim=time_dim)
         self.num_classes = num_classes
         self.null_class_idx = num_classes

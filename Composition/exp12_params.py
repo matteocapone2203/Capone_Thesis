@@ -52,6 +52,7 @@ JIT = 0.15
 
 
 def method(ctx, seed, n, allowed, jitter=False, return_iv=False, return_src=False):
+    """Compose n windows with chain parameters drawn per segment instead of copied from one paired window."""
     rng = np.random.default_rng(seed)
     sat_rng = np.random.default_rng(seed + 101)
     nrng = np.random.default_rng(seed + 307)
@@ -117,6 +118,7 @@ def copy_share(cname):
 
 
 def cnn_eval(classes, methods):
+    """CNN discriminator evaluation of the listed classes and methods, cached in a JSON file."""
     path = os.path.join(B.HERE, "results", "exp12_params_cnn.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
     X.OUT = os.path.join(B.HERE, "exp12_params")

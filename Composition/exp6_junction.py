@@ -88,6 +88,7 @@ def match_std(z, target, iters=40):
     u = (z - med) / half
 
     def f(g):
+        """Power transform around the median with exponent g."""
         return med + np.sign(u) * np.abs(u) ** g * half
 
     a, b = np.log(0.2), np.log(5.0)
@@ -168,6 +169,7 @@ for _m, _mode in MODES.items():
 
 
 def cnn_eval(classes, methods):
+    """CNN discriminator evaluation of the listed classes and methods, cached in a JSON file."""
     path = os.path.join(B.HERE, "results", "exp6_junction_cnn.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
     X.OUT = os.path.join(B.HERE, "exp6_junction")

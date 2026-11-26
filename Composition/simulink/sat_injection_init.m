@@ -1,7 +1,7 @@
 % sat_injection_init.m
 %
 % Initialization of the satellite model for the fault-injection runs
-% (run_sat_injection_meas.m). The assignments are those of ExportBaseline_V3.m
+% (run_sat_injection.m). The assignments are those of ExportBaseline_V3.m
 % (DataModel, gyroscope noise variance scaled by 10000, tracking control
 % mode, LVLH reference, fixed step 0.1 s); only the simulation length
 % differs: one window of 10000 samples at the window sample time inj_Tw.

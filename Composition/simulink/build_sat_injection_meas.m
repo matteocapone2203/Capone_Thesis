@@ -45,14 +45,14 @@ m = model;
 delete_line(m, 'Star Sensor/3', 'Goto/1');
 pg = get_param([m '/Goto'], 'Position');
 set_param([m '/Goto'], 'Position', pg + [240 0 240 0]);
-injection(m, 'Gyro Fault Injection', [pg(1) - 10, pg(2) - 15, pg(1) + 100, pg(4) + 15]);
-add_line(m, 'Star Sensor/3', 'Gyro Fault Injection/1', 'autorouting', 'on');
+injection(m, 'Iniezione guasto giroscopio', [pg(1) - 10, pg(2) - 15, pg(1) + 100, pg(4) + 15]);
+add_line(m, 'Star Sensor/3', 'Iniezione guasto giroscopio/1', 'autorouting', 'on');
 % The control loop reads the faulted rate when inj_loop is nonzero and the
 % gyroscope output otherwise (fault on the telemetry only).
 add(m, 'simulink/Sources/Constant', 'InjLoop', [pg(1) + 120, pg(4) + 20, pg(1) + 160, pg(4) + 40], 'Value', 'inj_loop');
 add(m, 'simulink/Signal Routing/Switch', 'InjLoopSwitch', [pg(1) + 180, pg(2) - 15, pg(1) + 220, pg(4) + 45], ...
     'Criteria', 'u2 ~= 0');
-add_line(m, 'Gyro Fault Injection/1', 'InjLoopSwitch/1', 'autorouting', 'on');
+add_line(m, 'Iniezione guasto giroscopio/1', 'InjLoopSwitch/1', 'autorouting', 'on');
 add_line(m, 'InjLoop/1', 'InjLoopSwitch/2', 'autorouting', 'on');
 add_line(m, 'Star Sensor/3', 'InjLoopSwitch/3', 'autorouting', 'on');
 add_line(m, 'InjLoopSwitch/1', 'Goto/1', 'autorouting', 'on');
@@ -62,7 +62,7 @@ add(m, 'simulink/Signal Attributes/Rate Transition', 'InjRate_wm', [x0+140 y0 x0
     'OutPortSampleTime', 'inj_Tw', 'Integrity', 'on', 'Deterministic', 'on');
 add(m, 'simulink/Sinks/To Workspace', 'InjLog_wm', [x0+230 y0+2 x0+310 y0+28], ...
     'VariableName', 'inj_wm', 'SaveFormat', 'Array', 'SampleTime', 'inj_Tw');
-add_line(m, 'Gyro Fault Injection/1', 'InjRate_wm/1', 'autorouting', 'on');
+add_line(m, 'Iniezione guasto giroscopio/1', 'InjRate_wm/1', 'autorouting', 'on');
 add_line(m, 'InjRate_wm/1', 'InjLog_wm/1');
 add(m, 'simulink/Signal Routing/From', 'InjFrom_w', [x0 y0+60 x0+40 y0+88], 'GotoTag', 'w');
 add(m, 'simulink/Signal Attributes/Rate Transition', 'InjRate_w', [x0+140 y0+57 x0+190 y0+91], ...

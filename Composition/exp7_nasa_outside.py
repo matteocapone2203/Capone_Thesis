@@ -48,6 +48,7 @@ KAPPAS = np.array([0.0, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5])
 
 
 def class_intervals(cname):
+    """Fault intervals of the windows of one class."""
     _, meta = B.pool()
     return np.load(os.path.join(B.HERE, "cache", "intervals.npy"))[np.flatnonzero(meta.cls.values == cname)]
 
@@ -74,6 +75,7 @@ class Stats:
     """Background statistics of the class on the allowed windows, relative to the window range."""
 
     def __init__(self, ctx, allowed, iv_class):
+        """Collect the background pieces outside the fault interval and their amplitude scales."""
         parts, rms = [], []
         for x, (lo, hi) in zip(ctx.real[allowed], iv_class[allowed]):
             r = max(float(np.ptp(x)), 1e-9)
@@ -135,6 +137,7 @@ def mirror(seg_st, m):
 
 
 def method(ctx, seed, n, allowed, mode, return_iv=False):
+    """Compose n NASA windows with a chosen background outside the fault interval."""
     segs = NE.gen_pool(ctx.cname, seed)[:n]
     iv_class = class_intervals(ctx.cname)
     iv = iv_class[allowed]
@@ -184,6 +187,7 @@ for _m, _mode in MODES.items():
 
 
 def cnn_eval(classes, methods):
+    """CNN discriminator evaluation of the listed classes and methods, cached in a JSON file."""
     path = os.path.join(B.HERE, "results", "exp7_nasa_outside_cnn.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
     X.OUT = os.path.join(B.HERE, "exp7_nasa_outside")

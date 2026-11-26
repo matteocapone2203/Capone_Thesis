@@ -12,10 +12,11 @@ import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(REPO_ROOT, "Scripts", "Diffusion"))
-sys.path.insert(0, os.path.join(REPO_ROOT, "Scripts", "Utils"))
-sys.path.insert(0, os.path.join(REPO_ROOT, "Scripts", "Simulation"))
+TESI = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(TESI, "Scripts", "Diffusion"))
+sys.path.insert(0, os.path.join(TESI, "Scripts", "Utils"))
+sys.path.insert(0, os.path.join(TESI, "Scripts", "Simulation"))
+sys.path.insert(0, os.path.join(TESI, "Archive", "Diagnostica", "PrimitiveFaults"))
 import common_utils as cu  # noqa: E402
 
 CLASSES = ["Bias", "Drifting", "Erratic_Behavior", "Spikes", "Anomalies", "Comm_Gaps", "Rare_Events"]

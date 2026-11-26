@@ -29,7 +29,7 @@ import common_utils_V3 as cu3
 import ConditionalDiffusionUNet_Unified as U
 import tc_core as T
 
-MB_POOLS = os.path.join(B.REPO_ROOT, "MatchedBackgroundEvaluation", "pools")
+MB_POOLS = os.path.join(B.TESI, "MatchedBackgroundEvaluation", "pools")
 NATIVE = 250
 UP = B.L // NATIVE
 STAGES = os.environ.get("NT_STAGES", "RHQ")
@@ -42,21 +42,26 @@ SEEDS = [int(v) for v in os.environ["NT_SEEDS"].split(",")] if os.environ.get("N
 
 
 def gen_pool(cname, seed):
+    """Generated segment pool of one class and seed, optionally at a fixed guidance scale."""
     if GS:
         return np.load(os.path.join(B.HERE, "cache", "gpools", f"pool_{cname}_g{float(GS):g}_{seed}.npy"))
     return np.load(os.path.join(MB_POOLS, f"pool_{cname}_{seed}.npy"))
 
 
 def upsample(w):
+    """Linear resampling of a window to the common length."""
     return np.interp(np.linspace(0, 1, B.L), np.linspace(0, 1, len(w)), w).astype(np.float32)
 
 
 def hold_share(x, tol=1e-9):
+    """Share of samples whose value does not change from the previous sample."""
     return float((np.abs(np.diff(x)) <= tol).mean())
 
 
 class NCtx:
+    """Real windows, intervals and chain parameters of one NASA class, shared by the compositions."""
     def __init__(self, cname):
+        """Load the real windows, intervals and chain parameters of one NASA class."""
         self.cname = cname
         self.real, self.meta = B.real_class(cname)
         data, meta = B.pool()
@@ -80,6 +85,7 @@ class NCtx:
 
 
 def compose_native(seg, b, rng, stages=STAGES):
+    """Compose one window at native resolution: background, stretched segment and chain stages."""
     n, lo, hi = int(b.n), int(b.lo), int(b.hi)
     dur = hi - lo + 1
     y = np.empty(n)
@@ -104,6 +110,7 @@ def compose_native(seg, b, rng, stages=STAGES):
 
 
 def method_nt(ctx, seed, n, allowed, random_pairing=False):
+    """Composition with a real window of the same class as background."""
     rng = np.random.default_rng(seed)
     segs = gen_pool(ctx.cname, seed)[:n]
     cand = np.flatnonzero(allowed)
@@ -121,6 +128,7 @@ def method_nt(ctx, seed, n, allowed, random_pairing=False):
 
 
 def method_n3(ctx, seed, n, allowed):
+    """Composition with the full acquisition chain fitted on the paired real window."""
     segs = gen_pool(ctx.cname, seed)[:n]
     data, meta = B.pool()
     idx = np.flatnonzero(meta.cls.values == ctx.cname)
@@ -172,6 +180,7 @@ def nc_window(ctx, seg, j, rng):
 
 
 def method_nc(ctx, seed, n, allowed, real_segments=False):
+    """Composition at native resolution with paired chain parameters, optionally with real segments."""
     rng = np.random.default_rng(seed)
     cand = np.flatnonzero(allowed)
     segs = ctx.seg[rng.choice(cand, n)] if real_segments else gen_pool(ctx.cname, seed)[:n]
@@ -239,6 +248,7 @@ def split_sets(ctx, s):
 
 
 def run(classes, methods, tag):
+    """Evaluate the listed NASA classes and methods and store the scores in a JSON file."""
     res_path = os.path.join(B.HERE, "results", f"{tag}.json")
     res = json.load(open(res_path)) if os.path.exists(res_path) else {}
     for cname in classes:
